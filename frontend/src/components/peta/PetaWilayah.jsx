@@ -180,9 +180,18 @@
     )
   }
 
-  function PetaWilayah({ terpilihId, onPilih, sinyal, onKembali, initialDesaId }) {
+  function PetaWilayah({
+    terpilihId,
+    onPilih,
+    sinyal,
+    onKembali,
+    initialDesaId,
+    initialKabupatenId,
+    initialCoordinates,
+  }) {
     const map = useMap()
-    const initialKodeKab = initialDesaId ? bersihkanKode(initialDesaId).slice(0, 4) : null
+    const initialKodeKab = initialKabupatenId
+      ?? (initialDesaId ? bersihkanKode(initialDesaId).slice(0, 4) : null)
     const initialKabupaten = initialKodeKab
       ? JATENG.features.find((feature) => getKodeBPS(feature) === initialKodeKab)
       : null
@@ -214,6 +223,12 @@
 
     useEffect(() => {
       tandaiZoom()
+      const lat = Number(initialCoordinates?.lat)
+      const lng = Number(initialCoordinates?.lng)
+      if (initialDesaId && Number.isFinite(lat) && Number.isFinite(lng)) {
+        map.flyTo([lat, lng], 14, { duration: 1.2 })
+        return
+      }
       if (initialTerpilihIdRef.current) {
         const fitur = JATENG.features.find((f) => f.properties.id === initialTerpilihIdRef.current)
         if (fitur) {
@@ -225,7 +240,7 @@
         map.flyTo([-7.2, 110.2], 7.5, { duration: 2.4 })
       }, 500)
       return () => clearTimeout(t)
-    }, [map, tandaiZoom])
+    }, [initialCoordinates, initialDesaId, map, tandaiZoom])
 
     // Tandai mode desa di container (opsional untuk CSS: sembunyikan label kabupaten)
     useEffect(() => {
@@ -296,13 +311,13 @@
     }, [])
 
     useEffect(() => {
-      if (!initialDesaId || !initialKabupaten || initialDesaLoadRef.current) return
+      if (!initialKodeKab || !initialKabupaten || initialDesaLoadRef.current) return
       initialDesaLoadRef.current = true
       ambilDesa(initialKodeKab, true)
-    }, [ambilDesa, initialDesaId, initialKabupaten, initialKodeKab])
+    }, [ambilDesa, initialKabupaten, initialKodeKab])
 
     useEffect(() => {
-      if (!initialDesaId || !desaData || initialDesaFocusRef.current) return
+      if (!initialDesaId || !desaData || memuatDesa || initialDesaFocusRef.current) return
 
       const targetLayer = desaGeoJsonRef.current
         ?.getLayers()
@@ -314,7 +329,7 @@
       targetLayer.setStyle(STYLE_TERPILIH)
       targetLayer.bringToFront()
       map.flyTo(targetLayer.getBounds().getCenter(), 14, { duration: 1.2 })
-    }, [desaData, initialDesaId, map])
+    }, [desaData, initialDesaId, map, memuatDesa, versiDesa])
 
     const eachFeature = (feature, layer) => {
       layer.bindTooltip(feature.properties.label.replace('Kabupaten ', ''), {

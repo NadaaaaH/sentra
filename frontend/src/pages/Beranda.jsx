@@ -1,5 +1,4 @@
 import {
-  Search,
   Map,
   ScanSearch,
   Siren,
@@ -16,6 +15,7 @@ import Gelombang from '../components/Gelombang'
 import BatikLatar from '../components/BatikLatar'
 import PetaMini from '../components/PetaMini'
 import Statistik from '../components/Statistik'
+import WilayahSearch from '../components/WilayahSearch'
 import { Link } from 'react-router'
 
 const fitur = [
@@ -108,14 +108,10 @@ function Beranda() {
               pembangunan yang tepat sasaran berbasis wilayah di Jawa Tengah
             </p>
 
-            <div className="mt-10 flex max-w-3xl items-center gap-3 rounded-full bg-white px-6 py-3 shadow-lg transition duration-300 focus-within:-translate-y-0.5 focus-within:shadow-2xl focus-within:ring-4 focus-within:ring-sentra-lightyellow/70">
-              <Search className="h-6 w-6 text-black" />
-              <input
-                type="text"
-                placeholder="Cari wilayah di Jawa Tengah"
-                className="w-full bg-transparent text-lg outline-none placeholder:text-gray-400"
-              />
-            </div>
+            <WilayahSearch
+              className="mt-10 max-w-3xl rounded-full bg-white px-6 py-4 shadow-lg transition focus-within:-translate-y-0.5 focus-within:shadow-2xl focus-within:ring-4 focus-within:ring-sentra-lightyellow/70"
+              inputClassName="text-lg"
+            />
           </div>
 
           <HeroVisual />
