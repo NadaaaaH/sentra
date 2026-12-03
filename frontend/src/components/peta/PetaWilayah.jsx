@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import { GeoJSON, Pane, useMap, useMapEvents } from 'react-leaflet'
 import indonesia from '../../data/indonesia.json'
@@ -102,7 +102,7 @@ function ruangSidebar() {
 }
 
 // ---------- Pill info di atas peta ----------
-function InfoHover({ fitur, tipe, jumlahDesaMuat, kelasDesaAktif, namaIndikator }) {
+function InfoHover({ fitur, tipe, jumlahDesaMuat, kelasDesaAktif, kelasKabAktif, namaIndikator }) {
   if (!fitur) return null
 
   const kotak =
@@ -135,10 +135,11 @@ function InfoHover({ fitur, tipe, jumlahDesaMuat, kelasDesaAktif, namaIndikator 
 
   const kode = getKodeBPS(fitur)
   const jumlahDesa = jumlahDesaMuat?.[kode] ?? getJumlahDesa(kode)
+  const warnaTitikKab = WARNA_URGENSI[kelasKabAktif ?? 0] ?? WARNA_URGENSI[0]
 
   return (
     <div className={kotak}>
-      <span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: warnaKab(fitur) }} />
+      <span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: warnaTitikKab }} />
       <span className="font-semibold text-gray-900">{fitur.properties.label}</span>
       <span className="h-4 w-px bg-gray-200" />
       <span className="text-xs text-gray-500">
@@ -156,9 +157,9 @@ function InfoHover({ fitur, tipe, jumlahDesaMuat, kelasDesaAktif, namaIndikator 
 
 function LegendaUrgensi({ panelTerbuka, namaIndikator }) {
   const judulLabel = namaIndikator
-    ? `Tingkat ${namaIndikator} Desa`
-    : 'Tingkat urgensi desa'
-  // Saat panel lapisan terbuka (left-12 = 48px + width 337px = 385px), geser legenda ke sebelah kanan panel
+    ? `Tingkat ${namaIndikator} Wilayah`
+    : 'Tingkat urgensi wilayah'
+  // Saat panel lapisan terbuka, geser legenda ke sebelah kanan panel
   const leftClass = panelTerbuka ? 'md:left-[401px]' : 'md:left-28'
   return (
     <div className={`absolute bottom-5 left-4 z-[1000] hidden rounded-2xl bg-white/95 px-3.5 py-2.5 shadow-xl ring-1 ring-black/5 backdrop-blur md:block ${leftClass} transition-all duration-300`}>
@@ -186,13 +187,15 @@ function PetaWilayah({
   sinyal,
   onKembali,
   initialDesaId,
+  initialKabupatenId,
+  initialCoordinates,
   indikatorAktif,
   namaIndikator,
   panelTerbuka,
-  petaRef,
 }) {
   const map = useMap()
-  const initialKodeKab = initialDesaId ? bersihkanKode(initialDesaId).slice(0, 4) : null
+  const initialKodeKab =
+    initialKabupatenId ?? (initialDesaId ? bersihkanKode(initialDesaId).slice(0, 4) : null)
   const initialKabupaten = initialKodeKab
     ? JATENG.features.find((feature) => getKodeBPS(feature) === initialKodeKab)
     : null
@@ -206,13 +209,16 @@ function PetaWilayah({
   const [jumlahDesaMuat, setJumlahDesaMuat] = useState({})
   const [indikatorCache, setIndikatorCache] = useState({})
   const [indikatorErrorKey, setIndikatorErrorKey] = useState(null)
+  const [kabIndikatorCache, setKabIndikatorCache] = useState({})
+  const [kabUrgensiFallback, setKabUrgensiFallback] = useState({})
 
   const layerTerpilihRef = useRef(null)
   const desaGeoJsonRef = useRef(null)
+  const jatengGeoJsonRef = useRef(null)
   const initialDesaLoadRef = useRef(false)
   const initialDesaFocusRef = useRef(false)
   const initialTerpilihIdRef = useRef(terpilihId)
-  const pendingSearchDesaRef = useRef(null)
+  const initialCoordinatesRef = useRef(initialCoordinates)
 
   const onPilihRef = useRef(onPilih)
   const namaKabAktifRef = useRef(namaKabAktif)
@@ -258,8 +264,17 @@ function PetaWilayah({
   )
   useMapEvents({ zoomend: tandaiZoom })
 
+  // Posisi awal peta: ke desa (hasil pencarian), ke kabupaten terpilih, atau animasi pembuka
   useEffect(() => {
     tandaiZoom()
+
+    const lat = parseFloat(initialCoordinatesRef.current?.lat)
+    const lng = parseFloat(initialCoordinatesRef.current?.lng)
+    if (initialDesaId && Number.isFinite(lat) && Number.isFinite(lng)) {
+      map.flyTo([lat, lng], 14, { duration: 1.2 })
+      return
+    }
+
     if (initialTerpilihIdRef.current) {
       const fitur = JATENG.features.find((f) => f.properties.id === initialTerpilihIdRef.current)
       if (fitur) {
@@ -267,16 +282,77 @@ function PetaWilayah({
       }
       return
     }
+
     const t = setTimeout(() => {
       map.flyTo([-7.2, 110.2], 7.5, { duration: 2.4 })
     }, 500)
     return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, tandaiZoom])
 
   // Tandai mode desa di container (opsional untuk CSS: sembunyikan label kabupaten)
   useEffect(() => {
     map.getContainer().classList.toggle('mode-desa', Boolean(kabupatenAktif))
   }, [kabupatenAktif, map])
+
+  const kabCacheKey = indikatorAktif || 'umum'
+  const mapKabIndikatorAktif = kabIndikatorCache[kabCacheKey] ?? null
+
+  // Muat kelas urgensi/indikator seluruh kabupaten dari backend
+  useEffect(() => {
+    if (kabIndikatorCache[kabCacheKey]) return undefined
+
+    const controller = new AbortController()
+    const query = indikatorAktif ? `?indikator=${encodeURIComponent(indikatorAktif)}` : ''
+    apiFetch(`/api/map/indikator-kabupaten${query}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Gagal memuat indikator kabupaten (${response.status})`)
+        const result = await response.json()
+        if (controller.signal.aborted) return
+        if (result.status !== 'success' || !result.data || typeof result.data !== 'object') {
+          throw new Error(result.message ?? 'Format data indikator kabupaten tidak valid.')
+        }
+        const mapData = Array.isArray(result.data) ? {} : result.data
+        if (Object.keys(mapData).length > 0) {
+          setKabIndikatorCache((prev) => ({ ...prev, [kabCacheKey]: mapData }))
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          console.error('Gagal memuat indikator kabupaten:', error)
+        }
+      })
+
+    return () => controller.abort()
+  }, [indikatorAktif, kabCacheKey, kabIndikatorCache])
+
+  // Fallback: hitung rata-rata kelas urgensi umum tiap kabupaten dari file desa_*.json
+  useEffect(() => {
+    let aktif = true
+    Promise.all(
+      Object.entries(FILE_DESA).map(async ([path, loader]) => {
+        const match = path.match(/desa_(\d{4})\.json$/)
+        if (!match) return null
+        const kodeKab = match[1]
+        const mod = await loader()
+        const features = mod.default?.features ?? []
+        const valid = features.map((f) => Number(f.properties?.kelas) || 0).filter((k) => k > 0)
+        if (valid.length === 0) return [kodeKab, 0]
+        const avg = Math.min(5, Math.max(1, Math.round(valid.reduce((a, b) => a + b, 0) / valid.length)))
+        return [kodeKab, avg]
+      }),
+    ).then((entries) => {
+      if (!aktif) return
+      const map = {}
+      entries.forEach((e) => {
+        if (e) map[e[0]] = e[1]
+      })
+      setKabUrgensiFallback(map)
+    })
+    return () => {
+      aktif = false
+    }
+  }, [])
 
   // Muat kelas per-indikator dari backend saat kabupaten & layer indikator aktif
   useEffect(() => {
@@ -341,16 +417,27 @@ function PetaWilayah({
         return { color: '#E5E7EB', weight: 0.8, fillColor: '#D1D5DB', fillOpacity: 0.3 }
       }
 
+      const kodeKab = getKodeBPS(f)
+      const kelasKab = kodeKab
+        ? (mapKabIndikatorAktif?.[kodeKab] || kabUrgensiFallback[kodeKab] || 0)
+        : 0
+
       return {
         color: '#FFFFFF',
         weight: 1.2,
         lineJoin: 'round',
-        fillColor: warnaKab(f),
+        fillColor: WARNA_URGENSI[kelasKab] ?? WARNA_URGENSI[0],
         fillOpacity: 0.9,
       }
     },
-    [kabupatenAktif, desaData],
+    [kabupatenAktif, desaData, mapKabIndikatorAktif, kabUrgensiFallback],
   )
+
+  // Terapkan ulang warna poligon kabupaten setiap kali data indikator/urgensi kabupaten berubah
+  useEffect(() => {
+    if (!jatengGeoJsonRef.current) return
+    jatengGeoJsonRef.current.setStyle((feature) => gaya(feature))
+  }, [gaya])
 
   const ambilDesa = useCallback(async (kodeKab, preserveCurrent = false) => {
     if (!preserveCurrent) {
@@ -383,14 +470,16 @@ function PetaWilayah({
     }
   }, [])
 
+  // Muat data desa untuk kabupaten awal (dari pencarian / Smart Matching)
   useEffect(() => {
-    if (!initialDesaId || !initialKabupaten || initialDesaLoadRef.current) return
+    if (!initialKodeKab || !initialKabupaten || initialDesaLoadRef.current) return
     initialDesaLoadRef.current = true
     ambilDesa(initialKodeKab, true)
-  }, [ambilDesa, initialDesaId, initialKabupaten, initialKodeKab])
+  }, [ambilDesa, initialKabupaten, initialKodeKab])
 
+  // Fokuskan desa awal setelah data desa selesai dimuat
   useEffect(() => {
-    if (!initialDesaId || !desaData || initialDesaFocusRef.current) return
+    if (!initialDesaId || !desaData || memuatDesa || initialDesaFocusRef.current) return
 
     const targetLayer = desaGeoJsonRef.current
       ?.getLayers()
@@ -402,124 +491,13 @@ function PetaWilayah({
     targetLayer.setStyle(STYLE_TERPILIH)
     targetLayer.bringToFront()
     map.flyTo(targetLayer.getBounds().getCenter(), 14, { duration: 1.2 })
-  }, [desaData, initialDesaId, map])
+  }, [desaData, initialDesaId, map, memuatDesa, versiDesa])
 
   const lepasPilihanDesa = useCallback(() => {
     const layer = layerTerpilihRef.current
     if (layer?.feature) layer.setStyle(gayaDesaRef.current(layer.feature))
     layerTerpilihRef.current = null
   }, [])
-
-  // Fokuskan poligon desa setelah data desa selesai dimuat dari hasil pencarian
-  useEffect(() => {
-    const pending = pendingSearchDesaRef.current
-    if (!pending || !desaData || bersihkanKode(kabupatenAktif) !== pending.kodeKab) return
-
-    const targetLayer = desaGeoJsonRef.current
-      ?.getLayers()
-      .find((layer) => bersihkanKode(layer.feature?.properties?.kode_desa) === pending.kodeDesa)
-
-    pendingSearchDesaRef.current = null
-    if (!targetLayer) return
-
-    lepasPilihanDesa()
-    layerTerpilihRef.current = targetLayer
-    targetLayer.setStyle(STYLE_TERPILIH)
-    targetLayer.bringToFront()
-    map.flyToBounds(targetLayer.getBounds(), { ...ruangSidebar(), maxZoom: 14, duration: 1.2 })
-    onPilihRef.current(targetLayer.feature, 'desa', pending.namaKab)
-  }, [desaData, kabupatenAktif, lepasPilihanDesa, map])
-
-  useImperativeHandle(
-    petaRef,
-    () => ({
-      pilihDariPencarian(item) {
-        if (!item) return
-
-        if (item.type === 'kabupaten') {
-          const kodeBPS = bersihkanKode(item.kode_kab || item.kode)
-          const kabFeature = JATENG.features.find((f) => getKodeBPS(f) === kodeBPS)
-          if (!kabFeature) return
-
-          pendingSearchDesaRef.current = null
-          lepasPilihanDesa()
-          map.flyToBounds(L.geoJSON(kabFeature).getBounds(), {
-            ...ruangSidebar(),
-            maxZoom: 11,
-            duration: 1.2,
-          })
-          onPilihRef.current(kabFeature, 'kabupaten', null, kodeBPS)
-          setKabupatenAktif(kodeBPS)
-          setNamaKabAktif(kabFeature.properties.label)
-          ambilDesa(kodeBPS)
-          return
-        }
-
-        if (item.type === 'desa') {
-          const kodeDesa = bersihkanKode(item.kode)
-          const kodeKab = bersihkanKode(item.kode_kab || kodeDesa.slice(0, 4))
-          const kabFeature = JATENG.features.find((f) => getKodeBPS(f) === kodeKab)
-          const namaKab = kabFeature?.properties?.label ?? item.subtitle ?? kodeKab
-
-          if (bersihkanKode(kabupatenAktif) === kodeKab && desaGeoJsonRef.current) {
-            const targetLayer = desaGeoJsonRef.current
-              .getLayers()
-              .find((layer) => bersihkanKode(layer.feature?.properties?.kode_desa) === kodeDesa)
-
-            if (targetLayer) {
-              pendingSearchDesaRef.current = null
-              lepasPilihanDesa()
-              layerTerpilihRef.current = targetLayer
-              targetLayer.setStyle(STYLE_TERPILIH)
-              targetLayer.bringToFront()
-              map.flyToBounds(targetLayer.getBounds(), {
-                ...ruangSidebar(),
-                maxZoom: 14,
-                duration: 1.2,
-              })
-              onPilihRef.current(targetLayer.feature, 'desa', namaKab)
-              return
-            }
-          }
-
-          const loader = FILE_DESA[`../../data/desa/desa_${kodeKab}.json`]
-          if (loader) {
-            pendingSearchDesaRef.current = { kodeDesa, kodeKab, namaKab }
-            setKabupatenAktif(kodeKab)
-            setNamaKabAktif(namaKab)
-            ambilDesa(kodeKab)
-            return
-          }
-
-          pendingSearchDesaRef.current = null
-          if (kabFeature) {
-            map.flyToBounds(L.geoJSON(kabFeature).getBounds(), {
-              ...ruangSidebar(),
-              maxZoom: 12,
-              duration: 1.2,
-            })
-          }
-          setKabupatenAktif(kodeKab)
-          setNamaKabAktif(namaKab)
-          ambilDesa(kodeKab)
-          onPilihRef.current(
-            {
-              properties: {
-                kode_desa: kodeDesa,
-                nama_desa: item.label || item.nama,
-                kode_kab: kodeKab,
-                kelas: item.kelas ?? 0,
-                label: item.label_urgensi ?? '',
-              },
-            },
-            'desa',
-            namaKab,
-          )
-        }
-      },
-    }),
-    [ambilDesa, kabupatenAktif, lepasPilihanDesa, map],
-  )
 
   const eachFeature = (feature, layer) => {
     layer.bindTooltip(feature.properties.label.replace('Kabupaten ', ''), {
@@ -533,7 +511,6 @@ function PetaWilayah({
       mouseout: () => setHover(null),
       click: () => {
         const kodeBPS = getKodeBPS(feature)
-        pendingSearchDesaRef.current = null
         map.flyToBounds(layer.getBounds(), { ...ruangSidebar(), maxZoom: 11, duration: 1.2 })
 
         onPilihRef.current(feature, 'kabupaten', null, kodeBPS)
@@ -570,7 +547,6 @@ function PetaWilayah({
   }
 
   const resetDesa = useCallback(() => {
-    pendingSearchDesaRef.current = null
     layerTerpilihRef.current = null
     setDesaData(null)
     setTidakAdaData(null)
@@ -584,14 +560,18 @@ function PetaWilayah({
   // Sinyal dari parent (tombol X di panel profil)
   useEffect(() => {
     if (!sinyal || sinyal.n === 0) return
-    // The parent signal must also reset the Leaflet layer state owned here.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (sinyal.jenis === 'reset') resetDesa()
     else if (sinyal.jenis === 'lepasDesa') lepasPilihanDesa()
   }, [lepasPilihanDesa, resetDesa, sinyal])
 
   const terpilih = JATENG.features.find((f) => f.properties.id === terpilihId)
+  const fiturHover = hover?.data ?? (terpilih && !kabupatenAktif ? terpilih : null)
   const kelasDesaHover = hover?.tipe === 'desa' ? getKelasDesa(hover.data) : null
+  const kodeKabHover = fiturHover && hover?.tipe !== 'desa' ? getKodeBPS(fiturHover) : null
+  const kelasKabHover = kodeKabHover
+    ? (mapKabIndikatorAktif?.[kodeKabHover] || kabUrgensiFallback[kodeKabHover] || 0)
+    : 0
 
   return (
     <>
@@ -636,7 +616,7 @@ function PetaWilayah({
       </Pane>
 
       <Pane name="jateng">
-        <GeoJSON data={JATENG} pane="jateng" style={gaya} onEachFeature={eachFeature} />
+        <GeoJSON ref={jatengGeoJsonRef} data={JATENG} pane="jateng" style={gaya} onEachFeature={eachFeature} />
       </Pane>
 
       {desaData && (
@@ -666,13 +646,14 @@ function PetaWilayah({
         )}
       </Pane>
 
-      {desaData && <LegendaUrgensi panelTerbuka={panelTerbuka} namaIndikator={namaIndikator} />}
+      <LegendaUrgensi panelTerbuka={panelTerbuka} namaIndikator={namaIndikator} />
 
       <InfoHover
-        fitur={hover?.data ?? (terpilih && !kabupatenAktif ? terpilih : null)}
+        fitur={fiturHover}
         tipe={hover?.tipe}
         jumlahDesaMuat={jumlahDesaMuat}
         kelasDesaAktif={kelasDesaHover}
+        kelasKabAktif={kelasKabHover}
         namaIndikator={namaIndikator}
       />
     </>

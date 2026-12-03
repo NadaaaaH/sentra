@@ -115,6 +115,9 @@ function KartuHasil({ item, index, navigate, recommendationContext }) {
               navigate('/peta', {
                 state: {
                   wilayahId: item.wilayahId,
+                  wilayahType: 'desa',
+                  wilayahName: item.nama,
+                  wilayahLocation: item.lokasi,
                   recommendationContext,
                 },
               })

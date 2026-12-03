@@ -18,39 +18,6 @@ function semuaPoligon(geom) {
   return geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates
 }
 
-function buatPathSvg(feature, minX, maxX, minY, maxY, W, H) {
-  const k = Math.cos((((minY + maxY) / 2) * Math.PI) / 180)
-  const skala = W / ((maxX - minX) * k)
-  const proyeksi = ([x, y]) =>
-    `${((x - minX) * k * skala).toFixed(2)},${((maxY - y) * skala).toFixed(2)}`
-  return semuaPoligon(feature.geometry)
-    .map((poli) =>
-      poli.map((ring) => 'M' + ring.map(proyeksi).join('L') + 'Z').join(''),
-    )
-    .join('')
-}
-
-// Hitung bounding box seluruh Jawa Tengah (agar projeksi konsisten)
-let gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity
-jateng.features.forEach((f) =>
-  semuaPoligon(f.geometry).forEach((poli) =>
-    poli.forEach((ring) =>
-      ring.forEach(([x, y]) => {
-        if (x < gMinX) gMinX = x
-        if (x > gMaxX) gMaxX = x
-        if (y < gMinY) gMinY = y
-        if (y > gMaxY) gMaxY = y
-      }),
-    ),
-  ),
-)
-
-const SVG_W = 400
-const SVG_H = (() => {
-  const k = Math.cos((((gMinY + gMaxY) / 2) * Math.PI) / 180)
-  return (gMaxY - gMinY) * (SVG_W / ((gMaxX - gMinX) * k))
-})()
-
 // Bounding box khusus Klaten (sedikit zoom-in)
 function bboxKlaten(feature) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
@@ -87,8 +54,7 @@ function HeroVisual() {
   // Ambil data Klaten dari API
   useEffect(() => {
     let aktif = true
-    setMemuat(true)
-    apiFetch(`v1/regions/kabupaten/${KODE_KLATEN}`)
+    apiFetch(`/api/v1/regions/kabupaten/${KODE_KLATEN}`)
       .then((r) => r.json())
       .then((json) => {
         if (!aktif) return
@@ -166,7 +132,7 @@ function HeroVisual() {
       {/* KARTU PETA — polygon Klaten dari data GeoJSON */}
       <motion.div
         {...muncul(0.2)}
-        className="absolute left-[6cqw] right-[3cqw] top-[5cqw] h-[63cqw] overflow-hidden rounded-[4cqw] border border-white/60 bg-[#E8F3EE] shadow-2xl"
+        className="absolute left-[6cqw] right-[3cqw] top-[5cqw] h-[63cqw] overflow-hidden rounded-[4cqw] border border-white/60 bg-[#ECEEEE] shadow-2xl"
       >
         <svg
           viewBox={`0 0 400 ${viewH}`}
@@ -174,23 +140,23 @@ function HeroVisual() {
           preserveAspectRatio="xMidYMid meet"
           aria-hidden="true"
         >
-          {/* Latar: kabupaten lain (abu-abu muda) */}
+          {/* Latar: kabupaten lain (abu-abu) */}
           {pathLain.map((p) => (
             <path
               key={p.id}
               d={p.d}
-              fill="#C8D8CE"
+              fill="#CFD2CC"
               stroke="#fff"
               strokeWidth="0.8"
             />
           ))}
 
-          {/* Klaten: disorot dengan warna urgensi */}
+          {/* Klaten: disorot dengan warna hijau */}
           {pathKlaten && (
             <motion.path
               d={pathKlaten.d}
-              fill={urgensiInfo.bar}
-              fillOpacity={0.85}
+              fill="#587042"
+              fillOpacity={0.95}
               stroke="#fff"
               strokeWidth="1.5"
               initial={{ opacity: 0, scale: 0.95 }}

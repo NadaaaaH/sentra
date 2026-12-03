@@ -55,55 +55,83 @@ function recommendationsUrl(kodeDesa, context) {
 
 function JelajahiPeta() {
   const { state } = useLocation()
+  const wilayahId = state?.wilayahId ? String(state.wilayahId) : null
+  const wilayahType = state?.wilayahType
+    ?? (/^\d{10}$/.test(wilayahId ?? '')
+      ? 'desa'
+      : /^\d{4}$/.test(wilayahId ?? '')
+        ? 'kabupaten'
+        : null)
+  const initialDesa = wilayahType === 'desa'
+  const initialKabupaten = wilayahType === 'kabupaten'
+  const kodeKabAwal = initialDesa
+    ? wilayahId.slice(0, 4)
+    : initialKabupaten
+      ? wilayahId
+      : null
+  const desaAwal = initialDesa ? cariWilayahById(wilayahId) : null
+  const fiturAwal = kodeKabAwal
+    ? jateng.features.find((feature) => String(feature.properties.id) === kodeKabAwal)
+      ?? (desaAwal
+        ? jateng.features.find((feature) => feature.properties.label === desaAwal.kabupaten)
+        : null)
+    : null
+  const bagianNamaAwal = (state?.wilayahName ?? '').split(',').map((bagian) => bagian.trim())
+  const bagianLokasiAwal = (state?.wilayahLocation ?? '')
+    .split(',')
+    .map((bagian) => bagian.trim())
+  const namaDesaAwal = (bagianNamaAwal[0] ?? '').replace(/^(Desa|Kelurahan)\s+/i, '')
+  const kabupatenDesaAwal = bagianNamaAwal.length > 1
+    ? bagianNamaAwal.at(-1)
+    : bagianLokasiAwal.at(-1)
+  const labelKabupatenAwal = fiturAwal?.properties.label ?? state?.wilayahName ?? ''
+  const isKotaAwal = labelKabupatenAwal.startsWith('Kota ')
   const [recommendationContext, setRecommendationContext] = useState(
     () => state?.recommendationContext ?? null,
   )
-
-  const desaAwal = state?.wilayahId ? cariWilayahById(state.wilayahId) : null
-  const kodeKabAwal = /^\d{10}$/.test(state?.wilayahId ?? '')
-    ? state.wilayahId.slice(0, 4)
-    : null
-  const initialProfile = desaAwal ?? (state?.wilayahId
-    ? { jenis: 'Desa', kodeDesa: state.wilayahId, nama: '', kabupaten: '' }
-    : null)
-  const fiturAwal = kodeKabAwal
-    ? jateng.features.find((f) => f.properties.id === kodeKabAwal)
-    : desaAwal
-      ? jateng.features.find((f) => f.properties.label === desaAwal.kabupaten)
-      : null
+  const initialProfile = desaAwal ?? (initialDesa
+    ? {
+        jenis: bagianNamaAwal[0]?.startsWith('Kelurahan ') ? 'Kelurahan' : 'Desa',
+        kodeDesa: wilayahId,
+        nama: namaDesaAwal,
+        kabupaten: kabupatenDesaAwal ?? '',
+      }
+    : initialKabupaten
+      ? {
+          jenis: isKotaAwal ? 'Kota' : 'Kabupaten',
+          nama: labelKabupatenAwal.replace(/^(Kabupaten|Kota)\s+/, ''),
+          kabupaten: 'Provinsi Jawa Tengah',
+        }
+      : null)
 
   const [panelTerbuka, setPanelTerbuka] = useState(false)
   const [aktif, setAktif] = useState({ administrasi: null, indikator: null })
   const [terpilihId, setTerpilihId] = useState(fiturAwal?.properties.id ?? null)
   const [profil, setProfil] = useState(initialProfile)
-  const [profilTerbuka, setProfilTerbuka] = useState(Boolean(state?.wilayahId))
+  const [profilTerbuka, setProfilTerbuka] = useState(Boolean(wilayahId))
   const [fasilitasDesa, setFasilitasDesa] = useState(null)
-  const [fasilitasDesaLoading, setFasilitasDesaLoading] = useState(Boolean(state?.wilayahId))
+  const [fasilitasDesaLoading, setFasilitasDesaLoading] = useState(initialDesa)
   const [fasilitasDesaError, setFasilitasDesaError] = useState(null)
   const [detailDesa, setDetailDesa] = useState(null)
-  const [detailDesaLoading, setDetailDesaLoading] = useState(Boolean(state?.wilayahId))
+  const [detailDesaLoading, setDetailDesaLoading] = useState(initialDesa)
   const [detailDesaError, setDetailDesaError] = useState(null)
   const [recommendations, setRecommendations] = useState(null)
-  const [recommendationsLoading, setRecommendationsLoading] = useState(Boolean(state?.wilayahId))
+  const [recommendationsLoading, setRecommendationsLoading] = useState(initialDesa)
   const [recommendationsError, setRecommendationsError] = useState(null)
   const [tahapDetailTampil, setTahapDetailTampil] = useState(0)
   const [detailKabupaten, setDetailKabupaten] = useState(null)
-  const [detailKabupatenLoading, setDetailKabupatenLoading] = useState(false)
+  const [detailKabupatenLoading, setDetailKabupatenLoading] = useState(initialKabupaten)
   const [detailKabupatenError, setDetailKabupatenError] = useState(null)
   const detailRequestRef = useRef(null)
   const recommendationsRequestRef = useRef(null)
-  const petaRef = useRef(null)
-
-  const handlePilihPencarian = useCallback((item) => {
-    petaRef.current?.pilihDariPencarian(item)
-  }, [])
+  const [searchSelection, setSearchSelection] = useState(null)
 
   // Perintah ke peta: { jenis: 'reset' | 'lepasDesa', n: counter }
   const [sinyal, setSinyal] = useState({ jenis: null, n: 0 })
   const kirimSinyal = (jenis) => setSinyal((s) => ({ jenis, n: s.n + 1 }))
 
   useEffect(() => {
-    if (!state?.wilayahId) return undefined
+    if (!initialDesa) return undefined
 
     const controller = new AbortController()
     const recommendationsController = new AbortController()
@@ -112,7 +140,7 @@ function JelajahiPeta() {
     const { signal } = controller
     const recommendationsSignal = recommendationsController.signal
 
-    apiFetch(`/api/map/fasilitas-desa/${state.wilayahId}`, { signal })
+    apiFetch(`/api/map/fasilitas-desa/${wilayahId}`, { signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Gagal mengambil fasilitas desa (${response.status})`)
         const result = await response.json()
@@ -132,7 +160,7 @@ function JelajahiPeta() {
         if (!signal.aborted) setFasilitasDesaLoading(false)
       })
 
-    apiFetch(detailDesaUrl(state.wilayahId, state?.recommendationContext ?? null), { signal })
+    apiFetch(detailDesaUrl(wilayahId, state?.recommendationContext ?? null), { signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Gagal mengambil detail desa (${response.status})`)
         const result = await response.json()
@@ -150,7 +178,7 @@ function JelajahiPeta() {
         if (!signal.aborted) setDetailDesaLoading(false)
       })
 
-    apiFetch(recommendationsUrl(state.wilayahId, state?.recommendationContext ?? null), {
+    apiFetch(recommendationsUrl(wilayahId, state?.recommendationContext ?? null), {
       signal: recommendationsSignal,
     })
       .then(async (response) => {
@@ -177,7 +205,34 @@ function JelajahiPeta() {
       controller.abort()
       recommendationsController.abort()
     }
-  }, [state?.wilayahId, state?.recommendationContext])
+  }, [initialDesa, state?.recommendationContext, wilayahId])
+
+  useEffect(() => {
+    if (!initialKabupaten || !kodeKabAwal) return undefined
+
+    const controller = new AbortController()
+    apiFetch(`/api/v1/regions/kabupaten/${kodeKabAwal}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Gagal mengambil indikator kabupaten (${response.status})`)
+        const result = await response.json()
+        if (controller.signal.aborted) return
+        if (result.status !== 'success' || !result.data) {
+          throw new Error(result.message ?? 'Data indikator kabupaten tidak tersedia.')
+        }
+        setDetailKabupaten(result.data)
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          console.error('Gagal ambil indikator kabupaten:', error)
+          setDetailKabupatenError(error.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDetailKabupatenLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [initialKabupaten, kodeKabAwal])
 
   useEffect(() => {
     if (profil?.jenis !== 'Desa' || detailDesaLoading) return undefined
@@ -358,6 +413,54 @@ function JelajahiPeta() {
     }
   }, [recommendationContext])
 
+  const handleSearchSelect = useCallback((wilayah) => {
+    const kode = String(wilayah.kode)
+
+    if (wilayah.tipe === 'Desa/Kelurahan') {
+      const bagianNama = wilayah.nama.split(',').map((bagian) => bagian.trim())
+      const nama = (bagianNama[0] ?? '').replace(/^(Desa|Kelurahan)\s+/i, '')
+      const namaKab = bagianNama.at(-1) ?? null
+      const feature = {
+        type: 'Feature',
+        properties: {
+          kode_desa: kode,
+          nama_desa: nama,
+          kelas: 0,
+          label: 'Belum dinilai',
+        },
+      }
+      const kodeKab = kode.slice(0, 4)
+      const featureKab = jateng.features.find(
+        (item) => String(item.properties.id) === kodeKab,
+      )
+      if (!featureKab) return false
+
+      setTerpilihId(featureKab.properties.id)
+      handlePilih(feature, 'desa', namaKab)
+      setSearchSelection((previous) => ({
+        type: 'desa',
+        code: kode,
+        lat: wilayah.lat,
+        lng: wilayah.lng,
+        version: (previous?.version ?? 0) + 1,
+      }))
+      return true
+    }
+
+    const feature = jateng.features.find(
+      (item) => String(item.properties.id) === kode,
+    )
+    if (!feature) return false
+
+    handlePilih(feature, 'kabupaten', null, kode)
+    setSearchSelection((previous) => ({
+      type: 'kabupaten',
+      code: kode,
+      version: (previous?.version ?? 0) + 1,
+    }))
+    return true
+  }, [handlePilih])
+
   const handleClearRecommendationContext = useCallback(() => {
     setRecommendationContext(null)
     if (profil?.jenis !== 'Desa' || !profil.kodeDesa) return
@@ -466,7 +569,7 @@ function JelajahiPeta() {
         style={LATAR_LAUT}
       >
         <PetaWilayah
-          petaRef={petaRef}
+          key={searchSelection?.version ?? 'initial'}
           terpilihId={terpilihId}
           indikatorAktif={aktif.indikator}
           namaIndikator={LABEL_INDIKATOR[aktif.indikator] ?? null}
@@ -474,12 +577,22 @@ function JelajahiPeta() {
           onPilih={handlePilih}
           sinyal={sinyal}
           onKembali={handleKembaliKePeta}
-          initialDesaId={kodeKabAwal ? state.wilayahId : null}
+          initialDesaId={searchSelection
+            ? searchSelection.type === 'desa' ? searchSelection.code : null
+            : initialDesa ? wilayahId : null}
+          initialKabupatenId={searchSelection
+            ? searchSelection.type === 'desa'
+              ? searchSelection.code.slice(0, 4)
+              : searchSelection.code
+            : initialKabupaten ? kodeKabAwal : null}
+          initialCoordinates={searchSelection?.type === 'desa'
+            ? { lat: searchSelection.lat, lng: searchSelection.lng }
+            : state?.wilayahCoordinates ?? null}
         />
         <ZoomButtons />
       </MapContainer>
 
-      <SearchBar onSelect={handlePilihPencarian} />
+      <SearchBar onSelect={handleSearchSelect} />
 
       {panelTerbuka ? (
         <LayerPanel

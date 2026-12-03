@@ -291,45 +291,79 @@ class MapController extends Controller
      */
     public function searchWilayah(Request $request)
     {
-        $keyword = $request->query('q');
+        $keyword = trim((string) $request->query('q', ''));
 
-        if (!$keyword || strlen($keyword) < 3) {
+        if (mb_strlen($keyword, 'UTF-8') < 3) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Keyword minimal 3 karakter.'
             ], 400);
         }
 
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($keyword, 'UTF-8'));
+        $like = "%{$escaped}%";
+        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
+
         // 1. Cari di tabel Kabupaten
-        $kabupaten = DB::table('kabupaten_geom')
-            ->join('kabupaten', 'kabupaten_geom.kode_kab', '=', 'kabupaten.kode_kab')
-            ->where('kabupaten.nama_kabupaten', 'ILIKE', "%{$keyword}%")
-            ->select(
-                'kabupaten.kode_kab as kode',
-                'kabupaten.nama_kabupaten as nama',
-                DB::raw("'Kabupaten/Kota' as tipe"),
-                // Ambil titik tengah poligon untuk zoom peta
-                DB::raw('ST_Y(ST_Centroid(kabupaten_geom.geom)) as lat'),
-                DB::raw('ST_X(ST_Centroid(kabupaten_geom.geom)) as lng')
-            )
-            ->limit(5)
-            ->get();
+        $kabQuery = DB::table('kabupaten')
+            ->whereRaw("LOWER(kabupaten.nama_kabupaten) LIKE ? ESCAPE '!'", [$like])
+            ->orderBy('kabupaten.nama_kabupaten')
+            ->limit(5);
+
+        if ($isPgsql) {
+            $kabupaten = $kabQuery
+                ->leftJoin('kabupaten_geom', 'kabupaten.kode_kab', '=', 'kabupaten_geom.kode_kab')
+                ->select(
+                    'kabupaten.kode_kab as kode',
+                    'kabupaten.nama_kabupaten as nama',
+                    DB::raw("'Kabupaten/Kota' as tipe"),
+                    DB::raw('ST_Y(ST_Centroid(kabupaten_geom.geom)) as lat'),
+                    DB::raw('ST_X(ST_Centroid(kabupaten_geom.geom)) as lng')
+                )
+                ->get();
+        } else {
+            $kabupaten = $kabQuery
+                ->select(
+                    'kabupaten.kode_kab as kode',
+                    'kabupaten.nama_kabupaten as nama',
+                    DB::raw("'Kabupaten/Kota' as tipe"),
+                    DB::raw('NULL as lat'),
+                    DB::raw('NULL as lng')
+                )
+                ->get();
+        }
 
         // 2. Cari di tabel Desa
-        $desa = DB::table('desa_geom')
-            ->join('desa', 'desa_geom.kode_desa', '=', 'desa.kode_desa')
+        $desaQuery = DB::table('desa')
             ->join('kecamatan', 'desa.kode_kec', '=', 'kecamatan.kode_kec')
             ->join('kabupaten', 'kecamatan.kode_kab', '=', 'kabupaten.kode_kab')
-            ->where('desa.nama_desa', 'ILIKE', "%{$keyword}%")
-            ->select(
-                'desa.kode_desa as kode',
-                DB::raw("desa.nama_desa || ', ' || kecamatan.nama_kecamatan || ', ' || kabupaten.nama_kabupaten as nama"),
-                DB::raw("'Desa/Kelurahan' as tipe"),
-                DB::raw('ST_Y(ST_Centroid(desa_geom.geom)) as lat'),
-                DB::raw('ST_X(ST_Centroid(desa_geom.geom)) as lng')
-            )
-            ->limit(10)
-            ->get();
+            ->where('desa.kode_temporary', false)
+            ->whereRaw("LOWER(desa.nama_desa) LIKE ? ESCAPE '!'", [$like])
+            ->orderBy('desa.nama_desa')
+            ->limit(10);
+
+        if ($isPgsql) {
+            $desa = $desaQuery
+                ->leftJoin('desa_geom', 'desa.kode_desa', '=', 'desa_geom.kode_desa')
+                ->select(
+                    'desa.kode_desa as kode',
+                    DB::raw("desa.nama_desa || ', ' || kecamatan.nama_kecamatan || ', ' || kabupaten.nama_kabupaten as nama"),
+                    DB::raw("'Desa/Kelurahan' as tipe"),
+                    DB::raw('ST_Y(ST_Centroid(desa_geom.geom)) as lat'),
+                    DB::raw('ST_X(ST_Centroid(desa_geom.geom)) as lng')
+                )
+                ->get();
+        } else {
+            $desa = $desaQuery
+                ->select(
+                    'desa.kode_desa as kode',
+                    DB::raw("desa.nama_desa || ', ' || kecamatan.nama_kecamatan || ', ' || kabupaten.nama_kabupaten as nama"),
+                    DB::raw("'Desa/Kelurahan' as tipe"),
+                    DB::raw('NULL as lat'),
+                    DB::raw('NULL as lng')
+                )
+                ->get();
+        }
 
         // Gabungkan hasil
         $hasil = $kabupaten->concat($desa);
@@ -346,5 +380,92 @@ class MapController extends Controller
             'status' => 'success',
             'data' => $hasil
         ]);
+    }
+
+    /**
+     * Endpoint: GET /api/map/indikator-kabupaten?indikator=kemiskinan
+     * Mengembalikan kelas urgensi (1-5) untuk seluruh kabupaten/kota.
+     * Jika parameter indikator kosong, mengembalikan rata-rata kelas urgensi umum.
+     */
+    public function indikatorKabupaten(Request $request)
+    {
+        $indikator = $request->query('indikator');
+        $allowed = ['kemiskinan', 'pendidikan', 'kesehatan', 'internet', 'infrastruktur'];
+
+        if ($indikator !== null && $indikator !== '' && ! in_array($indikator, $allowed, true)) {
+            return response()->json(['status' => 'error', 'message' => 'Indikator tidak valid.'], 422);
+        }
+
+        $keyIndikator = $indikator ?: 'umum';
+        $cacheKey = "indikator-kabupaten:v1:{$keyIndikator}";
+
+        $data = Cache::remember($cacheKey, now()->addMinutes(15), function () use ($indikator) {
+            if (! $indikator) {
+                $rows = DB::table('kabupaten')
+                    ->leftJoin('kecamatan', 'kabupaten.kode_kab', '=', 'kecamatan.kode_kab')
+                    ->leftJoin('desa', function ($join): void {
+                        $join->on('kecamatan.kode_kec', '=', 'desa.kode_kec')
+                            ->where('desa.kode_temporary', false);
+                    })
+                    ->leftJoin('indeks_urgensi', 'desa.kode_desa', '=', 'indeks_urgensi.kode_desa')
+                    ->groupBy('kabupaten.kode_kab')
+                    ->select(
+                        'kabupaten.kode_kab',
+                        DB::raw('AVG(indeks_urgensi.kelas_urgensi) as rata_kelas'),
+                    )
+                    ->get();
+
+                $result = [];
+                foreach ($rows as $row) {
+                    $result[$row->kode_kab] = $row->rata_kelas !== null
+                        ? min(5, max(1, (int) round((float) $row->rata_kelas)))
+                        : 0;
+                }
+
+                return $result;
+            }
+
+            $rows = DB::table('kabupaten')
+                ->leftJoin('kecamatan', 'kabupaten.kode_kab', '=', 'kecamatan.kode_kab')
+                ->leftJoin('desa', function ($join): void {
+                    $join->on('kecamatan.kode_kec', '=', 'desa.kode_kec')
+                        ->where('desa.kode_temporary', false);
+                })
+                ->select(
+                    'kabupaten.kode_kab',
+                    'kabupaten.akses_internet_layak_persen',
+                    'kabupaten.akses_air_minum_persen',
+                    'desa.ike_2024',
+                    'desa.iks_2024',
+                    'desa.ikl_2024',
+                    'desa.jarak_sekolah_resmi_km',
+                    'desa.jarak_faskes_fix_km',
+                )
+                ->get();
+
+            $buckets = [];
+            foreach ($rows as $row) {
+                $kelas = $this->hitungKelasIndikator($indikator, $row);
+                if ($kelas > 0) {
+                    $buckets[$row->kode_kab][] = $kelas;
+                } elseif (! isset($buckets[$row->kode_kab])) {
+                    $buckets[$row->kode_kab] = [];
+                }
+            }
+
+            $result = [];
+            foreach ($buckets as $kodeKab => $list) {
+                $result[$kodeKab] = $list === []
+                    ? 0
+                    : min(5, max(1, (int) round(array_sum($list) / count($list))));
+            }
+
+            return $result;
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $data === [] ? new \stdClass() : $data,
+        ])->header('Cache-Control', 'public, max-age=900');
     }
 }
