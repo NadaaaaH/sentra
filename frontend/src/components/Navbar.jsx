@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { NavLink, Link, useLocation } from 'react-router'
 import { Menu, X } from 'lucide-react'
-import logoSentra from '../assets/logo-sentra.png' 
+import logoSentra from '../assets/logo-sentra.png'
 
 const menu = [
   { label: 'Beranda', to: '/' },
@@ -38,13 +38,13 @@ function Navbar() {
     <header className="sticky top-0 z-[1100] h-[4.5rem] md:h-24">
       <div className="absolute inset-x-0 top-0">
         <div
-          className={`flex items-center justify-between will-change-[margin,height] ${gerak} ${
-            tergulir
+          className={`flex items-center justify-between will-change-[margin,height] ${gerak} ${tergulir
               ? 'mx-3 mt-2 h-14 rounded-full bg-sentra-cream/90 px-5 shadow-xl backdrop-blur-md md:mx-10 md:mt-3 md:h-[4.5rem] md:px-8'
               : 'mx-0 mt-0 h-[4.5rem] rounded-none bg-sentra-cream px-6 shadow-md md:h-24 md:px-12'
-          }`}
+            }`}
         >
-          <div className="flex items-center gap-3">
+          {/* Brand: logo + nama → shortcut ke Beranda */}
+          <Link to="/" className="flex items-center gap-3 select-none">
             <img
               src={logoSentra}
               alt="Logo Sentra"
@@ -56,16 +56,15 @@ function Navbar() {
                 SENTRA
               </p>
               <div
-                className={`hidden grid transition-[grid-template-rows,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:grid ${
-                  bulat ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
-                }`}
+                className={`hidden grid transition-[grid-template-rows,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:grid ${bulat ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
+                  }`}
               >
                 <p className="overflow-hidden text-sm">
-                  Spatial Needs & Response Analytics
+                  Spatial Needs &amp; Response Analytics
                 </p>
               </div>
             </div>
-          </div>
+          </Link>
 
           <nav className="hidden gap-10 md:flex">
             {menu.map((item) => (

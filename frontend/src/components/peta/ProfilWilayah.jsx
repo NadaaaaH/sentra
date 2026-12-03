@@ -2,15 +2,12 @@ import {
   X, BookOpen, Activity, MapPin, Users, Ruler, Lightbulb, CircleAlert, FileText,
 } from 'lucide-react'
 import { ambilDataBPS } from '../../data/profilKabupaten'
+import { WARNA_URGENSI, NAMA_URGENSI, TEKS_URGENSI } from '../../data/urgensi'
 
-// Warna kelas urgensi (sama dengan peta desa)
-const WARNA_KELAS = {
-  0: '#cccccc', 1: '#2c7bb6', 2: '#abd9e9', 3: '#e6e68a', 4: '#fdae61', 5: '#d7191c',
-}
-const NAMA_KELAS = {
-  0: 'Belum dinilai', 1: 'Aman', 2: 'Ringan', 3: 'Sedang', 4: 'Urgent', 5: 'Sangat urgent',
-}
-const teksKelas = (k) => (k === 1 || k === 5 ? '#FFFFFF' : '#1f2937')
+// Alias agar kode di bawah tetap ringkas
+const WARNA_KELAS = WARNA_URGENSI
+const NAMA_KELAS = { 0: 'Belum dinilai', ...NAMA_URGENSI }
+const teksKelas = (k) => TEKS_URGENSI[k] ?? '#1f2937'
 
 // Kode BPS -> nama (jaga-jaga kalau `kabupaten` isinya masih kode)
 const NAMA_KAB = {

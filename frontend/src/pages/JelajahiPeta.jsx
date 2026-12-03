@@ -92,6 +92,11 @@ function JelajahiPeta() {
   const [detailKabupatenError, setDetailKabupatenError] = useState(null)
   const detailRequestRef = useRef(null)
   const recommendationsRequestRef = useRef(null)
+  const petaRef = useRef(null)
+
+  const handlePilihPencarian = useCallback((item) => {
+    petaRef.current?.pilihDariPencarian(item)
+  }, [])
 
   // Perintah ke peta: { jenis: 'reset' | 'lepasDesa', n: counter }
   const [sinyal, setSinyal] = useState({ jenis: null, n: 0 })
@@ -461,8 +466,11 @@ function JelajahiPeta() {
         style={LATAR_LAUT}
       >
         <PetaWilayah
+          petaRef={petaRef}
           terpilihId={terpilihId}
-          indikator={LABEL_INDIKATOR[aktif.indikator] ?? null}
+          indikatorAktif={aktif.indikator}
+          namaIndikator={LABEL_INDIKATOR[aktif.indikator] ?? null}
+          panelTerbuka={panelTerbuka}
           onPilih={handlePilih}
           sinyal={sinyal}
           onKembali={handleKembaliKePeta}
@@ -471,7 +479,7 @@ function JelajahiPeta() {
         <ZoomButtons />
       </MapContainer>
 
-      <SearchBar />
+      <SearchBar onSelect={handlePilihPencarian} />
 
       {panelTerbuka ? (
         <LayerPanel
