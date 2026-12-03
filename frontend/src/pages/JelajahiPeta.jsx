@@ -571,7 +571,9 @@ function JelajahiPeta() {
         <PetaWilayah
           key={searchSelection?.version ?? 'initial'}
           terpilihId={terpilihId}
-          indikator={LABEL_INDIKATOR[aktif.indikator] ?? null}
+          indikatorAktif={aktif.indikator}
+          namaIndikator={LABEL_INDIKATOR[aktif.indikator] ?? null}
+          panelTerbuka={panelTerbuka}
           onPilih={handlePilih}
           sinyal={sinyal}
           onKembali={handleKembaliKePeta}
